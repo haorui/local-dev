@@ -33,7 +33,7 @@ SmartData 有两套互不替代的开发方式：`../smartdata/make dev` 启动 
 | 通知 SSE | `/dbapi/system/notifications/stream` | 8084 | 同 smartdata |
 | dbgate 编辑器前端 | `/dbgatex/` | 5300 | host: `../smartdata/make dev`；container: `make smartdata-up` |
 | dbgate 编辑器 API | `/dbgatex/api/`（终端 `/dbgatex/api/terminal`） | 3000 | host: `../smartdata/make dev`；container: `make smartdata-up` |
-| smartdata MCP | `/mcp-smartdata/mcp` | 3010 | host: `../smartdata/make dev-smartdata-mcp`；container: `make smartdata-mcp-up` |
+| smartdata MCP | `/mcp` | 3010 | host: `../smartdata/make dev-smartdata-mcp`；container: `make smartdata-mcp-up` |
 
 **权威源**（本表的值从这里派生）：
 
@@ -86,7 +86,7 @@ make smartdata-mcp-down
 ```
 
 容器模式下 MCP 发布到宿主机 `3010`，探针 `9099` 只在容器网络内提供，所以 nginx 的
-`/mcp-smartdata/mcp` 路由无需改动。修改 MCP 源码后容器会沿用 `tsx watch`
+`/mcp` 路由无需改动。修改 MCP 源码后容器会沿用 `tsx watch`
 自动重载；首次启动会在 named volume 中执行一次 `pnpm install`。
 
 Trusted Proxy 不会被 `make smartdata-up` 隐式启动，使用独立目标：
