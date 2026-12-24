@@ -109,7 +109,7 @@ smartdata-ps:
 	@test -f ./smartdata/.env || (echo 'smartdata/.env is missing; copy smartdata/.env.example first' >&2; exit 1)
 	@$(SMARTDATA_COMPOSE) ps $(SMARTDATA_SERVICES)
 
-# Data-plane proxy is opt-in outside smartdata-up; admin needs SMARTDATA_PROXY_ENABLED=true in SMARTDATA_ENV_FILE to sync routes to Redis.
+# The database proxy node is opt-in outside smartdata-up. Its first start needs a join token; see smartdata/README.md.
 .PHONY: smartdata-proxy-up smartdata-proxy-down smartdata-proxy-restart smartdata-proxy-logs smartdata-proxy-rebuild
 smartdata-proxy-up:
 	@test -f ./smartdata/.env || (echo 'smartdata/.env is missing; copy smartdata/.env.example first' >&2; exit 1)

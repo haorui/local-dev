@@ -427,9 +427,8 @@ services:
       dockerfile: Dockerfile.dev
     working_dir: /workspace
     user: "${SMARTDATA_DEV_UID:-1000}:${SMARTDATA_DEV_GID:-1000}"
-    # Unlike trusted-proxy, this proxy needs DB_ENCRYPT_KEY to decrypt backend passwords.
-    env_file:
-      - ${SMARTDATA_ENV_FILE:?set SMARTDATA_ENV_FILE in .env}
+    # No env_file: a proxy node only talks to the admin over HTTPS and needs neither
+    # the Redis password nor DB_ENCRYPT_KEY from SMARTDATA_ENV_FILE.
     environment:
       TZ: ${TZ:-Asia/Shanghai}
       JAVA_HOME: /opt/java/openjdk
@@ -437,16 +436,26 @@ services:
       MAVEN_OPTS: ${SMARTDATA_MAVEN_OPTS:--Xmx768m -XX:MaxMetaspaceSize=384m}
       JAVA_TOOL_OPTIONS: ${SMARTDATA_PROXY_JAVA_TOOL_OPTIONS:--Xms128m -Xmx512m}
       SMARTDATA_SKIP_BUILD: ${SMARTDATA_SKIP_BUILD:-false}
-      REDIS_HOST: smartdata-redis
-      REDIS_PORT: 6379
       PROXY_MGMT_PORT: 8085
+      SMARTDATA_NODE_ADMIN_URL: ${SMARTDATA_NODE_ADMIN_URL:-https://dev.smartdata.local}
+      SMARTDATA_NODE_ADMIN_PINS: ${SMARTDATA_NODE_ADMIN_PINS:-}
+      # Needed only for the first start; the identity then lives in the data dir.
+      SMARTDATA_NODE_JOIN_TOKEN: ${SMARTDATA_NODE_JOIN_TOKEN:-}
+      SMARTDATA_NODE_NAME: ${SMARTDATA_NODE_NAME:-local-dev}
+      # The node creates this directory itself with mode 0700 and refuses a shared one.
+      SMARTDATA_NODE_DATA_DIR: /data/smartdata/proxy/node
+      SMARTDATA_NODE_ADVERTISED_ENDPOINTS: "mysql=dev.smartdata.local:${SMARTDATA_PROXY_MYSQL_HOST_PORT:-13306},postgresql=dev.smartdata.local:${SMARTDATA_PROXY_PG_HOST_PORT:-15432},hive=dev.smartdata.local:${SMARTDATA_PROXY_HIVE_HOST_PORT:-20000}"
       LOG_PATH: /data/smartdata/logs
     extra_hosts:
       - "host.docker.internal:host-gateway"
+      # Same nginx address as smartdata-admin above.
+      - "dev.smartdata.local:${SMARTDATA_DEV_NGINX_IP:-172.18.0.2}"
     ports:
       - "127.0.0.1:${SMARTDATA_PROXY_MGMT_HOST_PORT:-18085}:8085"
-      # Route ports outside this range listen in the container but are unreachable from the host.
-      - "${SMARTDATA_BIND_ADDRESS:-0.0.0.0}:${SMARTDATA_PROXY_PORT_RANGE:-10010-10019}:${SMARTDATA_PROXY_PORT_RANGE:-10010-10019}"
+      # The node always listens on all three frontends.
+      - "${SMARTDATA_BIND_ADDRESS:-0.0.0.0}:${SMARTDATA_PROXY_MYSQL_HOST_PORT:-13306}:3306"
+      - "${SMARTDATA_BIND_ADDRESS:-0.0.0.0}:${SMARTDATA_PROXY_PG_HOST_PORT:-15432}:5432"
+      - "${SMARTDATA_BIND_ADDRESS:-0.0.0.0}:${SMARTDATA_PROXY_HIVE_HOST_PORT:-20000}:10000"
     volumes:
       - type: bind
         source: ${SMARTDATA_SOURCE_DIR:?set SMARTDATA_SOURCE_DIR in .env}
@@ -454,9 +463,15 @@ services:
       - type: volume
         source: maven-cache
         target: /maven-cache
+      # Hive backends connect through JDBC; the node does not download drivers itself.
       - type: bind
         source: ${SMARTDATA_DRIVERS_DIR:?set SMARTDATA_DRIVERS_DIR in .env}
         target: /home/ubuntu/.smartdata/drivers
+      - type: bind
+        source: ${SMARTDATA_PROXY_NODE_DATA_DIR:-./.data/proxy-node}
+        target: /data/smartdata/proxy
+        bind:
+          create_host_path: true
       - type: bind
         source: ${SMARTDATA_LOG_DIR:?set SMARTDATA_LOG_DIR in .env}
         target: /data/smartdata/logs
@@ -473,11 +488,10 @@ services:
         fi
         exec java -jar deployable/smartdata-proxy-server/target/smartdata-proxy-server.jar
     healthcheck:
-      # Readiness includes Redis because routes only come from Redis. With Redis unreachable the
-      # probe waits for Lettuce's 10s command timeout before answering 503, so timeout must exceed it.
+      # Readiness includes admission: the container stays unhealthy until the admin accepts the node.
       test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8085/actuator/health/readiness"]
       interval: 15s
-      timeout: 15s
+      timeout: 5s
       start_period: 60s
       retries: 5
 
