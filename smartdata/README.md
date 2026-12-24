@@ -127,21 +127,44 @@ make dbgate-task-storage-init
 不要通过修改 `DBGATE_SOURCE_DIR` 让容器临时运行另一个 worktree：两个 dbgate 容器共享 node_modules volume，
 `yarn.lock` 时间戳变化会触发重新安装并可能使两个容器都启动失败。
 
-## SmartData 数据面代理（独立 opt-in）
+## 数据库代理节点（独立 opt-in）
 
-`smartdata-proxy` 运行 Hive Thrift 透明代理，通过 `SMARTDATA_SOURCE_DIR` 挂载源码，
-启动 `deployable/smartdata-proxy-server/target/smartdata-proxy-server.jar`；不随
-`make smartdata-up` 启动。admin 侧需在 `SMARTDATA_ENV_FILE` 中设置
-`SMARTDATA_PROXY_ENABLED=true`，将数据源路由同步到 Redis。
-代理通过 `dev_db_network` 访问 `smartdata-redis:6379`，从同一 env 文件读取
-`REDIS_PASSWORD` 和 `DB_ENCRYPT_KEY`；与 Trusted Proxy 不同，它需要后者解密后端密码。
-JDBC 驱动沿用 `SMARTDATA_DRIVERS_DIR`，挂载到 `/home/ubuntu/.smartdata/drivers`。
+`smartdata-proxy` 在容器里运行一个代理节点（`deployable/smartdata-proxy-server`，源码通过
+`SMARTDATA_SOURCE_DIR` 挂载），不随 `make smartdata-up` 启动，需要 smartdata `main` 已包含
+smartdata#3198。节点只经 HTTPS 访问管理端的 `/proxy-node/`，拉取配置并回传心跳和审计。
+它不连接 Redis，环境变量里也没有 `REDIS_PASSWORD` 和 `DB_ENCRYPT_KEY`。但源码目录整个挂载在
+`/workspace`，放在里面的 `.env.dev` 在容器内仍可读，所以这里不具备生产节点的隔离。
 
-管理端口默认仅发布到 `127.0.0.1:18085`（`SMARTDATA_PROXY_MGMT_HOST_PORT`）。
-容器健康检查请求 `/actuator/health/readiness`，Redis 不可达时容器显示 `unhealthy`；
-需要 smartdata `main` 已包含 proxy actuator（smartdata#2193），更早的 jar 没有该端点。
-数据面按 admin 分配的路由端口监听，通过 `SMARTDATA_PROXY_PORT_RANGE` 将同一端口范围
-发布到宿主机，默认 `10010-10019`；范围外的路由端口只在容器内监听，宿主机无法访问。
+Hive 后端通过 JDBC 连接，驱动沿用 `SMARTDATA_DRIVERS_DIR`，挂载到 `/home/ubuntu/.smartdata/drivers`；
+节点自己不下载驱动。MySQL 和 PostgreSQL 不需要驱动。
+
+第一次启动要先登记节点：
+
+1. 启动 nginx（`make nup`）和 `smartdata-admin`。管理端授权须包含数据库代理模块，且节点数有余量。
+2. 取本地 nginx 证书的指纹，写入 `smartdata/.env` 的 `SMARTDATA_NODE_ADMIN_PINS`：
+
+   ```bash
+   openssl x509 -in nginx/ssl/selfsigned.crt -noout -fingerprint -sha256 | cut -d= -f2
+   ```
+
+3. 在管理端「数据代理」页选择节点分组，生成加入令牌（单次使用，短时有效），带着它启动：
+
+   ```bash
+   SMARTDATA_NODE_JOIN_TOKEN=<加入令牌> make smartdata-proxy-up
+   ```
+
+登记后，节点身份保存在 `SMARTDATA_PROXY_NODE_DATA_DIR`（默认 `smartdata/.data/proxy-node`），
+以后启动不再需要令牌。删除这个目录后，要用新令牌重新登记。
+
+| 用途 | 宿主机端口（默认） | 变量 |
+|---|---|---|
+| MySQL | `13306` | `SMARTDATA_PROXY_MYSQL_HOST_PORT` |
+| PostgreSQL | `15432` | `SMARTDATA_PROXY_PG_HOST_PORT` |
+| Hive | `20000` | `SMARTDATA_PROXY_HIVE_HOST_PORT` |
+| 管理端口（仅 `127.0.0.1`） | `18085` | `SMARTDATA_PROXY_MGMT_HOST_PORT` |
+
+健康检查请求 `/actuator/health/readiness`。节点未登记或未被管理端接纳时，容器显示
+`unhealthy`，原因见 `make smartdata-proxy-logs`。
 可用 `SMARTDATA_PROXY_JAVA_TOOL_OPTIONS` 调整 JVM 内存，默认 `-Xms128m -Xmx512m`。
 
 ```bash
